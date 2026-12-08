@@ -1,0 +1,39 @@
+# Every change of every name, newest first.
+GET https://indexer.pivxname.loc/v1.0/activity
+
+###
+
+# Only some operations, a page of 20.
+POST https://indexer.pivxname.loc/v1.0/activity
+Content-Type: application/json
+
+{
+  "count": 20,
+  "op": ["REG", "BUY"]
+}
+
+###
+
+# The next page: the last row of the one before as the cursor.
+POST https://indexer.pivxname.loc/v1.0/activity
+Content-Type: application/json
+
+{
+  "count": 20,
+  "from_block_id": 5332577,
+  "from_nonce": 3,
+  "from_name": "bob.pivx"
+}
+
+###
+
+POST https://indexer.pivxname.loc/v1.0/activity/name/bob.pivx
+#POST https://indexer.pivxname.loc/v1.0/activity/owner/3757ee1a8b3f10353ca6edd47b66920392b02e323dca3f3edddb5de142079a53
+#POST https://indexer.pivxname.loc/v1.0/activity/address/ps1a5dvcrw8k49tcmmsmfh2d5cthhamfrxue4h3ervww2z625qwyarcflpznaxlalwk7trkyxas4ln
+#POST https://indexer.pivxname.loc/v1.0/activity/block/5332577
+#POST https://indexer.pivxname.loc/v1.0/activity/tx/0000000000000000000000000000000000000000000000000000000000000000
+Content-Type: application/json
+
+{
+  "count": 10
+}

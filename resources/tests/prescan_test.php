@@ -20,7 +20,9 @@
 // synced in one run, the place between them: the first leaves nothing to scan, the second is
 // scanned from the place on. A node that does not follow the chain gets no pre-scan. PreScan::run()
 // itself refuses a database without its last processed block. The anchored root /v1.0/info
-// caches dropped by a run that stores checkpoints, and only by one.
+// caches dropped by a run that stores checkpoints, and only by one. The history rows the sync
+// writes carry their block's hash, and those of a node set up before 1.6.0 get it filled in by the
+// next run, COIN_MAX_REORG_DEPTH below the node's tip (fillBlockHashes()).
 
 require __DIR__ . '/bootstrap.php';
 
@@ -181,6 +183,26 @@ try {
         'both REGs carried out; checkpoint 1200 synced');
     check($place() === [1400, 1200, $hash32('1400')], 'then pre-scanned from 1200 to 1400, COIN_MAX_REORG_DEPTH below the tip');
     check(min($read) === 1150 && max($read) === 1400, 'blocks 1150 to 1400 read, none past the pre-scan\'s end');
+
+    section('the block hashes of the history rows (fillBlockHashes())');
+    $hashes = static fn(): array => $db->query('SELECT domain_name, domain_block_id, domain_block_hash FROM domains_history
+        ORDER BY domain_block_id')->fetch_all();
+    check($hashes() === [['aaa.pivx', 1150, hash('sha256', 'block 1150')], ['bbb.pivx', 1190, hash('sha256', 'block 1190')]],
+        'the sync writes each row with the hash of its block');
+    // The rows of a node set up before 1.6.0: no hash. And one fewer than COIN_MAX_REORG_DEPTH blocks
+    // below the node's tip, whose block may yet be reorganised away.
+    $db->query("UPDATE domains_history SET domain_block_hash = ''");
+    $db->query("INSERT INTO domains_history (domain_name, domain_block_id, domain_ts, target_address, owner_pubkey, domain_tx, op,
+        nonce, price) VALUES ('young.pivx', 1450, 1, '" . address(0) . "', '" . $A['pub'] . "', '" . hash('sha256', 'tx young') . "',
+        'REG', 1, 0)");
+    $log = $run();
+    check($noError($log) && str_contains($log, 'The block hash of 2 block(s) filled in'), 'filled in by the next run, and told');
+    check($hashes() === [['aaa.pivx', 1150, hash('sha256', 'block 1150')], ['bbb.pivx', 1190, hash('sha256', 'block 1190')],
+        ['young.pivx', 1450, '']], 'blocks 1150 and 1190; not block 1450, less than COIN_MAX_REORG_DEPTH below the tip');
+    $log = $run();
+    check($noError($log) && !str_contains($log, 'block(s) filled in'), 'the run after it: nothing to fill in yet');
+    $db->query("DELETE FROM domains_history WHERE domain_name = 'young.pivx'");
+    check($place() === [1400, 1200, $hash32('1400')] && $param('last_processed_coin_block') === 1200, 'the sync as it was');
 
     section('the node reorganised below the place (deeper than COIN_MAX_REORG_DEPTH)');
     $setNode(['fork' => 1350, 'branch' => 'b']);

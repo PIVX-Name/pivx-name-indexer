@@ -1,0 +1,6 @@
+# A name, and the registered names it begins.
+GET https://indexer.pivxname.loc/v1.0/search/bob
+#GET https://indexer.pivxname.loc/v1.0/search/bob.pivx
+#GET https://indexer.pivxname.loc/v1.0/search/5332577
+#GET https://indexer.pivxname.loc/v1.0/search/3757ee1a8b3f10353ca6edd47b66920392b02e323dca3f3edddb5de142079a53
+#GET https://indexer.pivxname.loc/v1.0/search/ps1a5dvcrw8k49tcmmsmfh2d5cthhamfrxue4h3ervww2z625qwyarcflpznaxlalwk7trkyxas4ln

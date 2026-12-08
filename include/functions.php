@@ -340,6 +340,67 @@ function assertNodeIsGood(RpcClient $rpc): void
 }
 
 /**
+ * Fills in the block hash of the `domains_history` rows that have none ('', the column's default):
+ * the rows of a node set up before 1.6.0, which added the column. The sync writes the hash of every
+ * row it adds itself (BlockScanner::historyRow()), so once these are done, nothing is left to fill.
+ *
+ * The hash is the node's for the row's height, and only for heights at least COIN_MAX_REORG_DEPTH
+ * blocks below its tip, which the node never replaces: there it is the block the sync read the
+ * change in. A younger row waits for a later run. At most FILL_BLOCK_HASHES_MAX blocks a run; with
+ * nothing to fill, a run costs one lookup by key.
+ *
+ * @param RpcClient $rpc
+ * @param Database $db
+ * @return int how many blocks got their hash
+ * @throws RuntimeException
+ * @throws BadRemoteCallException
+ */
+function fillBlockHashes(RpcClient $rpc, Database $db): int
+{
+    if (($qr = $db->doSelect('domains_history', ['domain_block_id'], ['domain_block_hash' => ''], 'LIMIT 1')) === false) {
+        throw new RuntimeException('Can\'t look for history rows without a block hash', INT_EXC_DB);
+    }
+    if ($qr->num_rows === 0) {
+        return 0;
+    }
+
+    /** @var BitcoindResponse $response */
+    $response = $rpc->request('getblockcount');
+    if (!is_int($tip = $response->get())) {
+        throw new RuntimeException('Got wrong \'getblockcount\' response: ' . json_encode($tip));
+    }
+    if (($qr = $db->doSelect(
+        'domains_history',
+        'DISTINCT `domain_block_id`',
+        ['domain_block_hash' => '', 'domain_block_id' => ['sign' => '<=', 'value' => $tip - COIN_MAX_REORG_DEPTH]],
+        'ORDER BY `domain_block_id` LIMIT ' . FILL_BLOCK_HASHES_MAX
+    )) === false) {
+        throw new RuntimeException('Can\'t read the blocks of history rows without a block hash', INT_EXC_DB);
+    }
+
+    $filled = 0;
+    while ($r = $qr->fetch_assoc()) {
+        $response = $rpc->request('getblockhash', $r['domain_block_id']);
+        if (!is_string($hash = $response->get()) || preg_match('/^[0-9a-f]{64}$/D', $hash) !== 1) {
+            throw new RuntimeException('Got wrong \'getblockhash\' response: ' . json_encode($hash));
+        }
+        if ($db->doUpdate(
+            'domains_history',
+            ['domain_block_hash' => $hash],
+            ['domain_block_id' => $r['domain_block_id'], 'domain_block_hash' => '']
+        ) === false) {
+            throw new RuntimeException('Can\'t fill in the block hash of block ' . $r['domain_block_id'], INT_EXC_DB);
+        }
+        $filled++;
+    }
+    if ($filled !== 0) {
+        logEvent('The block hash of ' . $filled . ' block(s) filled in', 'History', 'indexer.debug');
+    }
+
+    return $filled;
+}
+
+/**
  * Why the node does not follow the chain now, or null when it does.
  *
  * Synced once is not synced now. PIVX Core keeps `mnsync status` finished for as long as it runs,

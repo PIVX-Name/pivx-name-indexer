@@ -64,7 +64,7 @@ final class BlockScanner
      *        first request are always scanned. Only for a caller that goes by what $scanned was given
      *        (the pre-scan): the answer does not tell how far the scan got
      * @return array the commands carried out, in the order the chain holds them: parseCommand()'s
-     *         answer with `tx_id`, `block_id` and `block_time`
+     *         answer with `tx_id`, `block_id`, `block_hash` and `block_time`
      * @throws RuntimeException
      */
     public static function scan(
@@ -144,6 +144,7 @@ final class BlockScanner
 
                 $commandData['tx_id'] = $oneBlockTx['txid'];
                 $commandData['block_id'] = $block;
+                $commandData['block_hash'] = $blockHash;
                 $commandData['block_time'] = $blockData['time'];
 
                 if ($untilCommand) {
@@ -262,14 +263,15 @@ final class BlockScanner
      * and where it was carried out.
      *
      * @param array $command one of scan()'s answer
-     * @return array{domain_name: string, domain_block_id: int, domain_ts: int, target_address: string,
-     *     owner_pubkey: string, domain_tx: string, op: string, nonce: int, price: int}
+     * @return array{domain_name: string, domain_block_id: int, domain_block_hash: string, domain_ts: int,
+     *     target_address: string, owner_pubkey: string, domain_tx: string, op: string, nonce: int, price: int}
      */
     public static function historyRow(array $command): array
     {
         return [
             'domain_name' => $command['domain_name'],
             'domain_block_id' => $command['block_id'],
+            'domain_block_hash' => $command['block_hash'],
             'domain_ts' => $command['block_time'],
             'target_address' => $command['target_address'],
             'owner_pubkey' => $command['pubkey'],
