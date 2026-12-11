@@ -283,6 +283,25 @@ final class BlockScanner
     }
 
     /**
+     * The hashes the node has now for the blocks at $heights, which need not follow each other:
+     * getblockhash for each, sent as batches (see batch()), so a few requests for all of them.
+     *
+     * @param list<int> $heights
+     * @return array<int, string> height => hash, each a block hash as the node writes it
+     * @throws RuntimeException
+     */
+    public static function hashesAt(RpcClient $rpc, array $heights): array
+    {
+        $answers = self::batch($rpc, array_map(static fn(int $height): array => ['getblockhash', [$height]], $heights));
+        $hashes = [];
+        foreach (array_values($heights) as $i => $height) {
+            $hashes += self::blockHashes([$answers[$i]], $height);
+        }
+
+        return $hashes;
+    }
+
+    /**
      * The getblockhash calls for the blocks $first to $last (none when $first > $last).
      *
      * @return list<array{0: string, 1: array}>

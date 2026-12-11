@@ -39,6 +39,9 @@ use Indexer\Protocol;
 
 $map = [];
 $where = [];
+// Where the rows come from: the whole history, or for an owner and an address the rows found by
+// their key (see below).
+$source = '`domains_history` AS `h`';
 $mode = $uri[2] ?? '';
 $value = $uri[3] ?? '';
 if ($mode === '' ? $reqCnt !== 2 : $reqCnt !== 4) {
@@ -62,10 +65,22 @@ switch ($mode) {
         if ($mode === 'owner' ? !Protocol::isValidEd25519Pubkey($value) : !Protocol::isAddressValid($value)) {
             throw new RuntimeException(API_ERROR_WRONG_INCOMING_PARAM_VALUE, INT_EXC_API_ERROR);
         }
-        // The names it ever had, by its key, and of their rows those with it, and those right after
-        // one with it: where the name went from it. Only the rows of those names are read.
-        $where[] = '`h`.`domain_name` IN (SELECT `domain_name` FROM `domains_history` WHERE `' . $column . '` = {:value:})';
-        $where[] = '(`h`.`' . $column . '` = {:value:} OR `p`.`' . $column . '` = {:value:})';
+        // The rows with it, by its key, and the row right after each of them, of the same name, by
+        // the primary key: where the name went from it (a CHG or a BUY for an owner, an UPD or a BUY
+        // for an address). That is all a page is picked from, whatever else those names went through.
+        $source = '(SELECT `domain_name`, `domain_block_id`, `nonce` FROM `domains_history` WHERE `' . $column . '` = {:value:}
+                    UNION
+                    SELECT `n`.`domain_name`, `n`.`domain_block_id`, `n`.`nonce`
+                      FROM `domains_history` AS `k`
+                      JOIN LATERAL (
+                           SELECT `r`.`domain_name`, `r`.`domain_block_id`, `r`.`nonce` FROM `domains_history` AS `r`
+                            WHERE `r`.`domain_name` = `k`.`domain_name` AND (`r`.`domain_block_id` > `k`.`domain_block_id` OR
+                                  (`r`.`domain_block_id` = `k`.`domain_block_id` AND `r`.`nonce` > `k`.`nonce`))
+                            ORDER BY `r`.`domain_block_id`, `r`.`nonce` LIMIT 1
+                      ) AS `n` ON TRUE
+                     WHERE `k`.`' . $column . '` = {:value:}) AS `s`
+             JOIN `domains_history` AS `h` ON `h`.`domain_name` = `s`.`domain_name` AND
+                  `h`.`domain_block_id` = `s`.`domain_block_id` AND `h`.`nonce` = `s`.`nonce`';
         break;
     case 'block':
         // A height (int unsigned: ten digits at most), or a block's hash.
@@ -141,22 +156,26 @@ if ($fromBlock !== 0) {
     }
 }
 
-// The change before each row, of the same name: the row right below it in the primary key's order.
-// Read for the rows of the page only, by the primary key.
+// The page's rows are picked first, by their keys alone. Then the change before each of them, of the
+// same name: the row right below it in the primary key's order, read for those rows only, by the
+// primary key.
 $qr = $db->doPlainQuery(
     'SELECT `h`.`domain_name`, `h`.`domain_block_id`, `h`.`domain_block_hash`, `h`.`domain_ts`, `h`.`domain_tx`,
             `h`.`op`, `h`.`owner_pubkey`, `h`.`target_address`, `h`.`price`, `h`.`nonce`,
             `p`.`owner_pubkey` AS `prev_owner_pubkey`, `p`.`target_address` AS `prev_target_address`,
             `p`.`price` AS `prev_price`
-       FROM `domains_history` AS `h`
+       FROM (SELECT `h`.`domain_name`, `h`.`domain_block_id`, `h`.`nonce` FROM ' . $source .
+            ($where !== [] ? ' WHERE ' . implode(' AND ', $where) : '') .
+            ' ORDER BY `h`.`domain_block_id` DESC, `h`.`nonce` DESC, `h`.`domain_name` DESC LIMIT ' . $count . ') AS `g`
+       JOIN `domains_history` AS `h` ON `h`.`domain_name` = `g`.`domain_name` AND
+            `h`.`domain_block_id` = `g`.`domain_block_id` AND `h`.`nonce` = `g`.`nonce`
        LEFT JOIN LATERAL (
             SELECT `q`.`owner_pubkey`, `q`.`target_address`, `q`.`price` FROM `domains_history` AS `q`
              WHERE `q`.`domain_name` = `h`.`domain_name` AND (`q`.`domain_block_id` < `h`.`domain_block_id` OR
                    (`q`.`domain_block_id` = `h`.`domain_block_id` AND `q`.`nonce` < `h`.`nonce`))
              ORDER BY `q`.`domain_block_id` DESC, `q`.`nonce` DESC LIMIT 1
-       ) AS `p` ON TRUE' .
-    ($where !== [] ? ' WHERE ' . implode(' AND ', $where) : '') .
-    ' ORDER BY `h`.`domain_block_id` DESC, `h`.`nonce` DESC, `h`.`domain_name` DESC LIMIT ' . $count,
+       ) AS `p` ON TRUE
+      ORDER BY `h`.`domain_block_id` DESC, `h`.`nonce` DESC, `h`.`domain_name` DESC',
     $map
 );
 if ($qr === false) {

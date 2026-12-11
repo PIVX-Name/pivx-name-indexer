@@ -64,7 +64,8 @@ $blockHash = static fn(int $block): string => hash('sha256', 'block ' . $block);
 $tx = static fn(string $name, int $nonce): string => hash('sha256', 'tx ' . $name . ' ' . $nonce);
 
 // [block, nonce, name, op, owner, address, price]. alpha.pivx changes hands twice: K1 to K2 (CHG),
-// K2 to K3 (BUY), and its address from A0 to A1 (UPD). block 400 holds two names at nonce 5.
+// K2 to K3 (BUY), and its address from A0 to A1 (UPD), then to A2 with the BUY, which sets the
+// buyer's address as well. block 400 holds two names at nonce 5.
 $history = [
     [100, 1, 'alpha.pivx', 'REG', $K1, $A0, 0],
     [200, 2, 'alpha.pivx', 'UPD', $K1, $A1, 0],
@@ -74,7 +75,7 @@ $history = [
     [300, 2, 'gamma.safe', 'REG', $K2, $A2, 0],
     [300, 3, 'alpha.pivx', 'CHG', $K2, $A1, 0],
     [300, 4, 'alpha.pivx', 'LST', $K2, $A1, 500],
-    [400, 5, 'alpha.pivx', 'BUY', $K3, $A1, 0],
+    [400, 5, 'alpha.pivx', 'BUY', $K3, $A2, 0],
     [400, 5, 'delta.pivx', 'REG', $K3, $A2, 0],
 ];
 foreach ($history as [$block, $nonce, $name, $op, $owner, $address, $price]) {
@@ -113,6 +114,8 @@ try {
         'an UPD: from A0 to A1');
     check(($r['response'][1]['op'] ?? '') === 'BUY' && $r['response'][1]['price'] === 0 && $r['response'][1]['prev_price'] === 500 &&
         $r['response'][1]['prev_owner_pubkey'] === $K2, 'a BUY: its price 0, the price paid that of the LST before it');
+    check(($r['response'][1]['prev_target_address'] ?? '') === $A1 && ($r['response'][1]['target_address'] ?? '') === $A2,
+        'a BUY: the buyer\'s address too, from A1 to A2');
     check(array_key_exists('domain_block_hash', $r['response'][5] ?? []) && $r['response'][5]['domain_block_hash'] === null,
         'a row whose block hash is not filled in yet: null');
 
@@ -156,7 +159,13 @@ try {
     check($rows('/v1.0/activity/address/' . $A0) === [[260, 9, 'beta.pivx'], [250, 8, 'beta.pivx'], [200, 7, 'beta.pivx'],
         [200, 2, 'alpha.pivx'], [100, 1, 'alpha.pivx']], 'A0: and the UPD that pointed alpha.pivx away to A1');
     check($rows('/v1.0/activity/address/' . $A1) === [[400, 5, 'alpha.pivx'], [300, 4, 'alpha.pivx'], [300, 3, 'alpha.pivx'], [200, 2, 'alpha.pivx']],
-        'A1: from the UPD that pointed alpha.pivx at it');
+        'A1: from the UPD that pointed alpha.pivx at it to the BUY that pointed it away to A2');
+    check($rows('/v1.0/activity/address/' . $A2) === [[400, 5, 'delta.pivx'], [400, 5, 'alpha.pivx'], [300, 2, 'gamma.safe']],
+        'A2: and the BUY that pointed alpha.pivx at it');
+    check($rows('/v1.0/activity/address/' . $A1, ['count' => 2, 'from_block_id' => 400, 'from_nonce' => 5, 'from_name' => 'alpha.pivx']) ===
+        [[300, 4, 'alpha.pivx'], [300, 3, 'alpha.pivx']], 'a page at a time, after the BUY');
+    check($rows('/v1.0/activity/address/' . $A1, ['op' => ['BUY', 'UPD']]) === [[400, 5, 'alpha.pivx'], [200, 2, 'alpha.pivx']],
+        'with op: the UPD that pointed alpha.pivx here, and the BUY that pointed it away');
     check($rows('/v1.0/activity/address/' . $unusedAddr) === [], 'an address no name ever pointed at: none');
 
     section('/v1.0/history: the block hash too');

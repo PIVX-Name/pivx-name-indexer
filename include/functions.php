@@ -1,5 +1,6 @@
 <?php declare(strict_types=1);
 
+use Indexer\BlockScanner;
 use Indexer\Database;
 use Indexer\PreScan;
 use Indexer\RustRocksDBProxy;
@@ -346,8 +347,9 @@ function assertNodeIsGood(RpcClient $rpc): void
  *
  * The hash is the node's for the row's height, and only for heights at least COIN_MAX_REORG_DEPTH
  * blocks below its tip, which the node never replaces: there it is the block the sync read the
- * change in. A younger row waits for a later run. At most FILL_BLOCK_HASHES_MAX blocks a run; with
- * nothing to fill, a run costs one lookup by key.
+ * change in. A younger row waits for a later run. At most FILL_BLOCK_HASHES_MAX blocks a run: their
+ * hashes asked in one batch, and written by one statement, so a run fills in all of them or none.
+ * With nothing to fill, a run costs one lookup by key.
  *
  * @param RpcClient $rpc
  * @param Database $db
@@ -378,26 +380,31 @@ function fillBlockHashes(RpcClient $rpc, Database $db): int
         throw new RuntimeException('Can\'t read the blocks of history rows without a block hash', INT_EXC_DB);
     }
 
-    $filled = 0;
-    while ($r = $qr->fetch_assoc()) {
-        $response = $rpc->request('getblockhash', $r['domain_block_id']);
-        if (!is_string($hash = $response->get()) || preg_match('/^[0-9a-f]{64}$/D', $hash) !== 1) {
-            throw new RuntimeException('Got wrong \'getblockhash\' response: ' . json_encode($hash));
-        }
-        if ($db->doUpdate(
-            'domains_history',
-            ['domain_block_hash' => $hash],
-            ['domain_block_id' => $r['domain_block_id'], 'domain_block_hash' => '']
-        ) === false) {
-            throw new RuntimeException('Can\'t fill in the block hash of block ' . $r['domain_block_id'], INT_EXC_DB);
-        }
-        $filled++;
+    $blocks = array_column($qr->fetch_all(MYSQLI_ASSOC), 'domain_block_id');
+    if ($blocks === []) {
+        return 0;
     }
-    if ($filled !== 0) {
-        logEvent('The block hash of ' . $filled . ' block(s) filled in', 'History', 'indexer.debug');
-    }
+    $hashes = BlockScanner::hashesAt($rpc, $blocks);
 
-    return $filled;
+    // block => its hash, as a CASE: the heights are ints and the hashes 64 hex digits (hashesAt()),
+    // and both go in through the map all the same.
+    $map = ['{:blocks:}' => $blocks];
+    $cases = '';
+    foreach ($blocks as $i => $block) {
+        $cases .= ' WHEN {:b' . $i . ':} THEN {:h' . $i . ':}';
+        $map['{:b' . $i . ':}'] = $block;
+        $map['{:h' . $i . ':}'] = $hashes[$block];
+    }
+    if ($db->doPlainQuery(
+        'UPDATE `domains_history` SET `domain_block_hash` = CASE `domain_block_id`' . $cases . ' END
+          WHERE `domain_block_hash` = \'\' AND `domain_block_id` IN {:blocks:}',
+        $map
+    ) === false) {
+        throw new RuntimeException('Can\'t fill in the block hashes of blocks ' . $blocks[0] . ' to ' . end($blocks), INT_EXC_DB);
+    }
+    logEvent('The block hash of ' . count($blocks) . ' block(s) filled in', 'History', 'indexer.debug');
+
+    return count($blocks);
 }
 
 /**

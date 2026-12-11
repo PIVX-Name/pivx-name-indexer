@@ -22,7 +22,8 @@
 // itself refuses a database without its last processed block. The anchored root /v1.0/info
 // caches dropped by a run that stores checkpoints, and only by one. The history rows the sync
 // writes carry their block's hash, and those of a node set up before 1.6.0 get it filled in by the
-// next run, COIN_MAX_REORG_DEPTH below the node's tip (fillBlockHashes()).
+// next run, COIN_MAX_REORG_DEPTH below the node's tip (fillBlockHashes()), all of a run's blocks or
+// none of them.
 
 require __DIR__ . '/bootstrap.php';
 
@@ -195,6 +196,11 @@ try {
     $db->query("INSERT INTO domains_history (domain_name, domain_block_id, domain_ts, target_address, owner_pubkey, domain_tx, op,
         nonce, price) VALUES ('young.pivx', 1450, 1, '" . address(0) . "', '" . $A['pub'] . "', '" . hash('sha256', 'tx young') . "',
         'REG', 1, 0)");
+    $setNode(['bad' => ['getblockhash 1190' => ['result' => 7]]]);
+    $log = $run();
+    check(str_contains($log, 'Got wrong \'getblockhash\' response: 7') && $hashes() === [['aaa.pivx', 1150, ''], ['bbb.pivx', 1190, ''],
+        ['young.pivx', 1450, '']], 'a wrong hash of the node for one block: refused, and none filled in');
+    $setNode(['bad' => []]);
     $log = $run();
     check($noError($log) && str_contains($log, 'The block hash of 2 block(s) filled in'), 'filled in by the next run, and told');
     check($hashes() === [['aaa.pivx', 1150, hash('sha256', 'block 1150')], ['bbb.pivx', 1190, hash('sha256', 'block 1190')],

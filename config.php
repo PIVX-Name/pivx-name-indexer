@@ -147,9 +147,9 @@ if (!defined('PRESCAN_MAX_SEC')) {
     define('PRESCAN_MAX_SEC', 240);
 }
 // The most blocks one sync run asks the node the hash of for history rows that have none
-// (fillBlockHashes()): the rows of a node set up before 1.6.0. A long history is filled in over a
-// few runs rather than holding up one.
-const FILL_BLOCK_HASHES_MAX = 200;
+// (fillBlockHashes()): the rows of a node set up before 1.6.0. Asked in one batch request, and a
+// long history is filled in over a few runs rather than holding up one.
+const FILL_BLOCK_HASHES_MAX = 500;
 
 const INDEXER_DB_TABLES = ['checkpoints', 'domains', 'domains_history', 'params', 'marketplace'];
 
